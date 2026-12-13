@@ -174,10 +174,20 @@ const store={get(k){try{return sessionStorage.getItem(k)||localStorage.getItem(k
 const S={key:store.get('election-admin-key'),d:null,loading:false,err:'',draft:null,draftDirty:false,sample:false,genMsg:'',lastNew:[]};
 const route=()=>{const h=(location.hash||'').slice(1);return ['setup','codes','results'].includes(h)?h:'setup'};
 const EX='Executive committee',SUB='Sub-committee';
-const PT=(name,group)=>({id:'p'+rid(6),name,method:'plurality',seats:1,group,candidates:[],candText:'',photos:{}});
-const template=()=>({title:'Executive and sub-committee elections',intro:'Vote for each position below. You can leave any position blank.',logo:'',fresh:true,positions:[
-  ...['President','Vice President','Secretary','Treasurer','Organizing Secretary','Public Relations Officer'].map(n=>PT(n,EX)),
-  ...['Diaspora Head','Project Coordinator','Editorial Head'].map(n=>PT(n,SUB))]});
+const PT=(name,group,names=[])=>({id:'p'+rid(6),name,method:'plurality',seats:1,group,candidates:[],candText:names.join('\n'),photos:{}});
+// The prepared list of positions and candidates.
+const SLATE=[
+  ['President',EX,['Prince Bonney','Prince Asare']],
+  ['Vice President',EX,['Millicent Mensah','Deborah Hammond','Charlotte Melfah']],
+  ['Secretary',EX,['Kwabena Kakra Baffour Asare','Nina Laryea']],
+  ['Treasurer',EX,['Nana Yaa Addomaa Dickoh','Nadia Sarpong']],
+  ['Organisational Secretary',EX,['Anthony Obiba-Quansah']],
+  ['Public Relations Officer',EX,['Richard Ross','Beverly Awhaitey','Stephen Jasper Nartey Takitey']],
+  ['Diaspora Head',SUB,['Kelvin Arhin','Evans Ashon']],
+  ['Project Coordinator',SUB,['Micheal Fiifi Appiah','Alberta Acquah']],
+  ['Editorial Head',SUB,['Lawrence (Medals Photography)','Ekow (E. A SHOT IT)']]];
+const template=()=>({title:'Executive and sub-committee elections',intro:'Vote for each position below. You can leave any position blank.',logo:'',fresh:true,
+  positions:SLATE.map(([n,g,c])=>PT(n,g,c))});
 function draftFrom(c){const d=JSON.parse(JSON.stringify(c));d.positions.forEach(p=>{p.candText=p.candidates.map(x=>x.name).join('\n');p.photos=Object.fromEntries(p.candidates.filter(x=>x.photo).map(x=>[x.name,x.photo]))});return d}
 const candNames=p=>(p.candText||'').split('\n').map(s=>s.trim()).filter(Boolean);
 
@@ -229,7 +239,8 @@ function renderSetup(){
   if(!S.draft||!S.draftDirty)S.draft=S.d.config?draftFrom(S.d.config):template();
   const d=S.draft,locked=S.d.status!=='draft',dis=locked?'disabled':'';
   $('#app').innerHTML=tabs('setup')+statusBar()+
-  (d.fresh?'<p class="note">Your nine positions are ready, set to one pick and one seat each. Add the candidates for each position (one per line), change any voting method you need, then click Save setup.</p>':'')+
+  (d.fresh?'<p class="note"><b>The candidate list is filled in but not saved yet.</b> Check the names below, then click <b>Save setup</b> at the bottom of the page. Organisational Secretary has one candidate, so it will be a Yes / No vote.</p>':'')+
+  (!locked&&!d.fresh?`<div class="note">Want the prepared candidate list (${SLATE.length} positions) instead of what’s saved now? <button type="button" class="linkbtn" data-act="loadslate">Load prepared candidate list</button></div>`:'')+
   (locked?'<p class="note">Positions, candidates and voting methods are locked once voting has opened. Titles, sections and photos can still change.</p>':'')+
   `<div class="field"><label for="f-title">Election title</label><input type="text" id="f-title" data-k="title"></div>
   <div class="field"><label for="f-intro">Note shown to voters</label><input type="text" id="f-intro" data-k="intro"></div>
@@ -412,6 +423,7 @@ document.addEventListener('click',async e=>{
   const a=b.dataset.act;
   if(a==='logout'){S.key=null;S.d=null;S.draft=null;S.draftDirty=false;store.clear('election-admin-key');render();return}
   if(a==='refresh'){b.disabled=true;await reload();return}
+  if(a==='loadslate'){const t=template();t.title=S.draft.title||t.title;t.intro=S.draft.intro||t.intro;t.logo=S.draft.logo||'';S.draft=t;S.draftDirty=true;renderSetup();window.scrollTo(0,0);return}
   if(a==='addpos'){S.draft.positions.push(PT('',''));S.draftDirty=true;renderSetup();return}
   if(a==='rmpos'){S.draft.positions.splice(+b.dataset.i,1);S.draftDirty=true;renderSetup();return}
   if(a==='upload'){pickTarget=b.dataset.kind==='logo'?{kind:'logo'}:{kind:'cand',i:+b.dataset.i,n:b.dataset.n};$('#filePick').click();return}
