@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Vote</title>
+<meta name="description" content="Cast your ballot with your one-time voter code.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+<script src="config.js"></script>
+<script src="common.js"></script>
+</head>
+<body>
+<header class="top">
+  <div class="wrap">
+    <div>
+      <img id="logo" alt="" hidden>
+      <h1 id="title">Election</h1>
+      <p id="intro">Loading…</p>
+      <span class="pill" id="status">Loading</span>
+    </div>
+  </div>
+</header>
+<main class="wrap"><section id="app" aria-live="polite"><p class="muted">Loading the ballot…</p></section></main>
+
+<script>
+{
+const {esc,api,av,safeUrl,metro,sectioned,isYN,mLabel,NO,fmtT,publishedHtml}=EL;
+const $=s=>document.querySelector(s);
+const S={cfg:null,status:null,results:null,err:null,busy:false,v:{step:'code',codeInput:'',code:'',choices:{},msg:''}};
+
+function howText(p){
+  if(isYN(p))return `Only one candidate is standing. Vote Yes to elect ${p.candidates[0].name}, or No.`;
+  if(p.method==='ranked')return 'Tap candidates in order of preference: your first tap is your 1st choice. Rank as many as you like.';
+  if(p.method==='approval')return 'Choose every candidate you approve of.';
+  return p.seats>1?`Choose up to ${p.seats}.`:'Choose one.';
+}
+function header(){
+  const c=S.cfg;
+  $('#title').textContent=c?.title||'Election';document.title=c?.title?('Vote: '+c.title):'Vote';
+  $('#intro').textContent=S.err?'':(c?.intro||'');
+  const lg=$('#logo');if(safeUrl(c?.logo)){lg.src=safeUrl(c.logo);lg.hidden=false}else lg.hidden=true;
+  const st=$('#status');st.textContent=S.err?'Unavailable':{draft:'Not open yet',open:'Voting open',closed:'Voting closed'}[S.status]||'Loading';st.className='pill '+(S.status||'');
+}
+function render(){
+  header();
+  const el=$('#app'),c=S.cfg,v=S.v;
+  if(S.err){el.innerHTML=`<div class="card"><h2>Can’t load the ballot</h2><p>${esc(S.err)}</p><div class="row-btns"><button class="btn primary" data-act="reload">Try again</button></div></div>`;return}
+  if(!c){el.innerHTML='<div class="card"><h2>Nothing to vote on yet</h2><p>The organiser hasn’t set up this election.</p></div>';return}
+  const stops=c.positions.map(p=>({label:p.name,sub:mLabel(p),cls:(v.choices[p.id]||[]).length?'done':''}));
+  if(S.status==='closed'){el.innerHTML=metro(c.positions.map(p=>({label:p.name,sub:mLabel(p)})))+(S.results?publishedHtml(S.results):'<div class="card"><h2>Voting is closed</h2><p>Results will appear here when the organiser publishes them.</p></div>');return}
+  if(S.status!=='open'){el.innerHTML=metro(stops)+'<div class="card"><h2>Voting hasn’t opened yet</h2><p>Come back when the organiser opens the ballot.</p></div>';return}
+  if(v.step==='done'){el.innerHTML=metro(c.positions.map(p=>({label:p.name,cls:'done'})))+'<div class="card"><h2>Thank you, your ballot was recorded</h2><p>Your vote is anonymous: your code is not stored with it. Results will appear on this page after voting closes, if the organiser publishes them.</p></div>';return}
+  if(v.step==='code'){
+    el.innerHTML=metro(stops)+`<div class="card"><h2>Enter your voter code</h2><p class="muted">The organiser gave you a one-time code. Each code can vote once.</p>
+    <form id="codeForm"><label for="codeIn">Voter code</label><input type="text" id="codeIn" class="code-in" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX">
+    <div class="row-btns"><button class="btn primary" type="submit" ${S.busy?'disabled':''}>${S.busy?'Checking…':'Continue to ballot'}</button></div><p class="msg err" id="codeMsg"></p></form></div>`;
+    $('#codeIn').value=v.codeInput;$('#codeMsg').textContent=v.msg;return;
+  }
+  if(v.step==='ballot'){
+    el.innerHTML=metro(stops)+sectioned(c.positions,p=>{
+      const ch=v.choices[p.id]||[],pics=p.candidates.some(cd=>safeUrl(cd.photo));
+      const opts=isYN(p)?[{...p.candidates[0],label:'Yes, '+p.candidates[0].name},{id:NO,name:'No',label:'No'}]:p.candidates;
+      return `<section class="pos"><h3>${esc(p.name)}</h3><p class="how">${esc(howText(p))}</p>
+      <div class="opts">${opts.map(cd=>{const i=ch.indexOf(cd.id),on=i>=0;
+        return `<button type="button" class="opt" id="o-${esc(p.id)}-${esc(cd.id)}" data-act="pick" data-p="${esc(p.id)}" data-c="${esc(cd.id)}" aria-pressed="${on}"><span class="mk">${on?(p.method==='ranked'&&!isYN(p)?i+1:'✓'):''}</span>${pics&&cd.id!==NO?av(cd.photo,cd.name):''}${esc(cd.label||cd.name)}</button>`}).join('')}</div>
+      ${ch.length?`<button type="button" class="linkbtn" data-act="clearpos" data-p="${esc(p.id)}">Clear ${esc(p.name)}</button>`:'<p class="muted" style="margin:10px 0 0;font-size:14px">Leaving this blank is allowed.</p>'}
+      <p class="msg err" id="m-${esc(p.id)}"></p></section>`},s=>s)+
+      `<div class="row-btns"><button class="btn primary" data-act="review">Review ballot</button></div>`;
+    return;
+  }
+  if(v.step==='review'){
+    el.innerHTML=metro(stops)+`<div class="card"><h2>Check your ballot</h2>${sectioned(c.positions,p=>{
+      const ch=(v.choices[p.id]||[]).map(id=>isYN(p)?(id===NO?'No':'Yes, '+p.candidates[0].name):(p.candidates.find(x=>x.id===id)||{}).name||'');
+      return `<li><b>${esc(p.name)}:</b> ${ch.length?(p.method==='ranked'&&!isYN(p)?ch.map((n,i)=>`${i+1}. ${esc(n)}`).join(', '):ch.map(esc).join(', ')):'<span class="muted">Left blank</span>'}</li>`},s=>`<ul class="review">${s}</ul>`)}
+      <p class="muted">Once you submit, your ballot is final.</p>
+      <div class="row-btns"><button class="btn primary" data-act="submit" ${S.busy?'disabled':''}>${S.busy?'Submitting…':'Submit ballot'}</button><button class="btn" data-act="back" ${S.busy?'disabled':''}>Change my choices</button></div><p class="msg err">${esc(v.msg)}</p></div>`;
+  }
+}
+
+async function load(){
+  S.err=null;
+  try{const j=await api('public');S.cfg=j.config;S.status=j.status;S.results=j.results}
+  catch(e){S.err=e.message}
+  render();
+}
+document.addEventListener('input',e=>{if(e.target.id==='codeIn')S.v.codeInput=e.target.value});
+document.addEventListener('submit',async e=>{
+  if(e.target.id!=='codeForm')return;e.preventDefault();
+  const v=S.v,code=v.codeInput.toUpperCase().replace(/[^A-Z0-9]/g,'');
+  if(code.length!==12){v.msg='Codes have 12 letters and numbers, like ABCD-EFGH-JKMN.';render();return}
+  S.busy=true;v.msg='';render();
+  try{const j=await api('checkCode',{code});if(j.valid){v.code=code;v.step='ballot';window.scrollTo(0,0)}else v.msg=j.error}
+  catch(err){v.msg=err.message}
+  S.busy=false;render();
+});
+document.addEventListener('click',async e=>{
+  const b=e.target.closest('[data-act]');if(!b)return;
+  const a=b.dataset.act,v=S.v,c=S.cfg;
+  if(a==='reload'){$('#app').innerHTML='<p class="muted">Loading…</p>';load();return}
+  if(a==='pick'){
+    const p=c.positions.find(x=>x.id===b.dataset.p),id=b.dataset.c,ch=[...(v.choices[p.id]||[])],i=ch.indexOf(id);
+    if(i>=0)ch.splice(i,1);
+    else if(isYN(p)||(p.method==='plurality'&&p.seats===1))ch.splice(0,ch.length,id);
+    else if(p.method==='plurality'&&ch.length>=p.seats){const m=$('#m-'+p.id);if(m)m.textContent=`You can choose up to ${p.seats}. Untick one first.`;return}
+    else ch.push(id);
+    v.choices[p.id]=ch;const fid=b.id;render();document.getElementById(fid)?.focus();return;
+  }
+  if(a==='clearpos'){delete v.choices[b.dataset.p];render();return}
+  if(a==='review'){v.step='review';v.msg='';render();window.scrollTo(0,0);return}
+  if(a==='back'){v.step='ballot';render();return}
+  if(a==='submit'){
+    if(S.busy)return;S.busy=true;v.msg='';render();
+    const choices={};for(const p of c.positions){const ch=v.choices[p.id]||[];if(ch.length)choices[p.id]=ch}
+    try{await api('vote',{code:v.code,choices});v.step='done';v.choices={};v.code='';v.codeInput='';window.scrollTo(0,0)}
+    catch(err){v.msg=err.message}
+    S.busy=false;render();
+  }
+});
+load();
+}
+</script>
+</body>
+</html>

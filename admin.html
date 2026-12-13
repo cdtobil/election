@@ -1,0 +1,473 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Election admin</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+<style>
+.tabs{display:flex;gap:6px;border-bottom:2px solid var(--line);margin-bottom:22px}
+.tabs a{padding:12px 16px;text-decoration:none;color:var(--mute);font-weight:600;border-bottom:4px solid transparent;margin-bottom:-2px;min-height:44px}
+.tabs a[aria-current=page]{color:var(--ink);border-color:var(--blue)}
+.pcards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));gap:14px}
+fieldset.pcard{border:0;margin:0}
+fieldset.pcard legend{font-weight:800;font-size:18px;padding:0;margin-bottom:10px}
+.two{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:10px}
+.status-bar{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;margin-bottom:22px}
+.codes{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:6px;font:600 15px/1.4 ui-monospace,Menlo,monospace;margin-top:12px}
+.codes span{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:6px 10px}
+.codes span.used{text-decoration:line-through;color:var(--mute)}
+.ph-list{display:grid;gap:10px;margin:0 0 12px}
+.ph{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 10px;align-items:center}
+.ph .nm{font-weight:600}
+.ph .ctl{grid-column:2;display:flex;gap:8px;align-items:center}
+.ph .ctl input{min-height:40px;padding:6px 10px;font-size:15px}
+.logo-prev{height:64px;width:auto;max-width:220px;object-fit:contain;border-radius:8px;border:1px solid var(--line);background:#fff}
+.finding{font-size:clamp(26px,4vw,40px);margin:4px 0 18px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));border-top:3px solid var(--ink);border-bottom:1px solid var(--line);margin-bottom:24px}
+.kpi{padding:14px 12px 14px 0}
+.kpi b{display:block;font-size:34px;line-height:1.1;font-weight:800}
+.kpi span{color:var(--mute);font-size:14px}
+.kpi.alert b{color:var(--red)}
+#tchart{width:100%;height:220px;display:block;color:var(--ink);margin:6px 0 24px}
+.sample{background:var(--amber);color:#111;font-weight:600;padding:8px 14px;border-radius:10px;margin-bottom:16px}
+.toggle{display:inline-flex;gap:8px;align-items:center;font-weight:600;min-height:44px;margin:0}
+.toggle input{width:22px;height:22px}
+.login{max-width:440px;margin:40px auto}
+</style>
+<script src="config.js"></script>
+<script src="common.js"></script>
+</head>
+<body>
+<header class="top">
+  <div class="wrap">
+    <div>
+      <h1 id="title">Election admin</h1>
+      <p id="intro">Only the organiser can use this page.</p>
+      <span class="pill" id="status" hidden></span>
+    </div>
+    <button class="btn" id="logout" data-act="logout" hidden style="background:transparent;color:#fff;border-color:#fff">Sign out</button>
+  </div>
+</header>
+<main class="wrap"><section id="app"><p class="muted">Loading…</p></section></main>
+<input type="file" id="filePick" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
+
+<script>
+{
+const {esc,api,av,safeUrl,metro,sectioned,isYN,mLabel,NO,fmtT,pct,METHODS}=EL;
+const $=s=>document.querySelector(s);
+const rid=n=>{const a='abcdefghijkmnpqrstuvwxyz23456789',b=crypto.getRandomValues(new Uint8Array(n));return [...b].map(x=>a[x%32]).join('')};
+const say=(id,t,cls)=>{const e=$('#'+id);if(e){e.textContent=t;e.className='msg '+(cls||'')}};
+
+/* ---------- counting ---------- */
+function irv(rankings,cands){
+  const alive=new Set(cands),rounds=[];let tb=false;
+  while(alive.size){
+    const cnt={};for(const id of alive)cnt[id]=0;let ex=0;
+    for(const r of rankings){const top=r.find(id=>alive.has(id));if(top)cnt[top]++;else ex++}
+    const cont=rankings.length-ex,order=[...alive].sort((a,b)=>cnt[b]-cnt[a]);
+    const round={cnt,ex,cont,elim:null};rounds.push(round);
+    if(!cont)return {winner:null,rounds,tb};
+    if(cnt[order[0]]*2>cont||alive.size===1){round.winner=order[0];return {winner:order[0],rounds,tb}}
+    const min=Math.min(...[...alive].map(id=>cnt[id]));
+    let low=[...alive].filter(id=>cnt[id]===min);
+    if(low.length===alive.size)return {winner:null,rounds,tb,tie:[...alive]};
+    if(low.length>1){tb=true;
+      for(let i=rounds.length-2;i>=0&&low.length>1;i--){const m=Math.min(...low.map(id=>rounds[i].cnt[id]??0));low=low.filter(id=>(rounds[i].cnt[id]??0)===m)}
+      low.sort();}
+    round.elim=low[0];alive.delete(low[0]);
+  }
+  return {winner:null,rounds,tb};
+}
+function race(p,ballots){
+  if(isYN(p)){
+    const c0=p.candidates[0];let yes=0,no=0,abst=0;
+    for(const b of ballots){const ch=(b.choices||{})[p.id],v=Array.isArray(ch)&&ch.length===1?ch[0]:null;if(v===c0.id)yes++;else if(v===NO)no++;else abst++}
+    const part=yes+no,tie=part>0&&yes===no;
+    const r={id:p.id,name:p.name,group:p.group||'',method:'yesno',seats:1,abst,under:0,over:0,part,total:ballots.length,uncontested:false,
+      rows:[{id:c0.id,name:'Yes, '+c0.name,photo:c0.photo,votes:yes,pct:part?yes/part*100:0},{id:NO,name:'No',votes:no,pct:part?no/part*100:0}],
+      winners:part&&yes>no?[c0.id]:[],tie,tied:tie?[c0.id,NO]:[],rejected:part>0&&no>yes,
+      marginVotes:part?Math.abs(yes-no):null,marginPct:part?Math.abs(yes-no)/part*100:null};
+    r.decided=part>0&&!tie;r.close=r.decided&&(r.marginPct<5||r.marginVotes<=2);
+    return r;
+  }
+  const ids=new Set(p.candidates.map(c=>c.id));
+  let abst=0,under=0,over=0;const sel=[];
+  for(const b of ballots){
+    let ch=(b.choices||{})[p.id];
+    ch=Array.isArray(ch)?[...new Set(ch.filter(x=>ids.has(x)))]:[];
+    if(p.method==='plurality'&&ch.length>p.seats){over++;continue}
+    if(!ch.length){abst++;continue}
+    if(p.method==='plurality'&&ch.length<p.seats)under++;
+    sel.push(ch);
+  }
+  const part=sel.length,seats=Math.min(p.seats,p.candidates.length);
+  const r={id:p.id,name:p.name,group:p.group||'',method:p.method,seats:p.seats,abst,under,over,part,total:ballots.length,winners:[],tied:[],tie:false,marginVotes:null,marginPct:null,uncontested:p.candidates.length<=p.seats};
+  if(p.method==='ranked'){
+    const all=p.candidates.map(c=>c.id),excl=new Set();r.runs=[];
+    for(let s=0;s<seats;s++){
+      const res=irv(sel.map(x=>x.filter(id=>!excl.has(id))),all.filter(id=>!excl.has(id)));
+      res.seat=s+1;r.runs.push(res);
+      if(!res.winner){if(res.tie){r.tie=true;r.tied=res.tie}break}
+      r.winners.push(res.winner);excl.add(res.winner);
+    }
+    const first={};all.forEach(id=>first[id]=0);sel.forEach(x=>first[x[0]]++);
+    const run0=r.runs[0],fin=run0?run0.rounds[run0.rounds.length-1]:null;
+    r.rows=p.candidates.map(c=>({id:c.id,name:c.name,photo:c.photo,first:first[c.id],votes:fin&&c.id in fin.cnt?fin.cnt[c.id]:null}))
+      .sort((a,b)=>(b.votes??-1)-(a.votes??-1)||b.first-a.first);
+    r.rows.forEach(x=>{x.pct=fin&&fin.cont&&x.votes!=null?x.votes/fin.cont*100:0;x.firstPct=part?x.first/part*100:0});
+    const lastRun=r.runs[r.runs.length-1],lf=lastRun&&lastRun.rounds[lastRun.rounds.length-1];
+    if(lf&&lf.winner){const v=Object.values(lf.cnt).sort((a,b)=>b-a);if(v.length>1){r.marginVotes=v[0]-v[1];r.marginPct=lf.cont?r.marginVotes/lf.cont*100:null}}
+  }else{
+    const cnt={};p.candidates.forEach(c=>cnt[c.id]=0);sel.forEach(ch=>ch.forEach(id=>cnt[id]++));
+    const rows=p.candidates.map(c=>({id:c.id,name:c.name,photo:c.photo,votes:cnt[c.id]})).sort((a,b)=>b.votes-a.votes||a.name.localeCompare(b.name));
+    rows.forEach(x=>x.pct=part?x.votes/part*100:0);r.rows=rows;
+    const lastW=rows[seats-1],firstL=rows[seats];
+    if(part&&lastW){
+      r.tie=!!(firstL&&lastW.votes===firstL.votes);
+      r.tied=r.tie?rows.filter(x=>x.votes===lastW.votes).map(x=>x.id):[];
+      r.winners=rows.slice(0,seats).filter(x=>!r.tie||x.votes>lastW.votes).map(x=>x.id);
+      if(firstL){r.marginVotes=lastW.votes-firstL.votes;r.marginPct=r.marginVotes/part*100}
+    }
+  }
+  r.decided=part>0&&!r.tie&&r.winners.length===seats;
+  r.close=r.decided&&r.marginVotes!=null&&(r.marginPct<5||r.marginVotes<=2);
+  return r;
+}
+function analyze(cfg,issued,ballots){
+  return {issued,valid:ballots.length,turnout:issued?ballots.length/issued:0,
+    races:(cfg.positions||[]).map(p=>race(p,ballots)),times:ballots.map(b=>b.t).filter(Boolean)};
+}
+window.__count={irv,race,analyze};
+
+/* ---------- sample data (in this browser only) ---------- */
+const DEMO=['Amara Okafor','Daniel Reyes','Priya Nair','Tom Becker'];
+const demoCfg=cfg=>({...cfg,positions:cfg.positions.map((p,i)=>p.candidates.length?p:{...p,candidates:DEMO.slice(0,2+i%3).map((n,j)=>({id:'d'+j,name:n}))})});
+function wpick(ws){let s=ws.reduce((a,b)=>a+b,0),r=Math.random()*s;for(let i=0;i<ws.length;i++){r-=ws[i];if(r<=0)return i}return ws.length-1}
+function sample(cfg){
+  const n=146,W={},now=Date.now(),span=3*864e5,ballots=[];
+  cfg.positions.forEach(p=>W[p.id]=p.candidates.map(()=>.3+Math.random()*1.5));
+  for(let i=0;i<n;i++){
+    const ch={};
+    cfg.positions.forEach(p=>{
+      if(Math.random()<.07)return;
+      const ids=p.candidates.map(c=>c.id),ws=W[p.id];
+      if(isYN(p)){ch[p.id]=[Math.random()<.72?ids[0]:NO];return}
+      if(p.method==='approval'){const o=ids.filter((_,j)=>Math.random()<ws[j]/2.4);ch[p.id]=o.length?o:[ids[wpick(ws)]];return}
+      const k=p.method==='ranked'?1+Math.floor(Math.random()*ids.length):Math.max(1,Math.min(p.seats,ids.length)-(p.seats>1&&Math.random()<.2?1:0));
+      const pool=ids.map((id,j)=>({id,w:ws[j]})),o=[];
+      while(o.length<k&&pool.length){const j=wpick(pool.map(x=>x.w));o.push(pool[j].id);pool.splice(j,1)}
+      ch[p.id]=o;
+    });
+    ballots.push({t:now-span+Math.pow((i+Math.random())/n,1.8)*span,choices:ch});
+  }
+  return {issued:180,ballots};
+}
+
+/* ---------- state ---------- */
+const store={get(k){try{return sessionStorage.getItem(k)||localStorage.getItem(k)}catch{return null}},
+  set(k,v,remember){try{(remember?localStorage:sessionStorage).setItem(k,v)}catch{}},
+  clear(k){try{sessionStorage.removeItem(k);localStorage.removeItem(k)}catch{}}};
+const S={key:store.get('election-admin-key'),d:null,loading:false,err:'',draft:null,draftDirty:false,sample:false,genMsg:'',lastNew:[]};
+const route=()=>{const h=(location.hash||'').slice(1);return ['setup','codes','results'].includes(h)?h:'setup'};
+const EX='Executive committee',SUB='Sub-committee';
+const PT=(name,group)=>({id:'p'+rid(6),name,method:'plurality',seats:1,group,candidates:[],candText:'',photos:{}});
+const template=()=>({title:'Executive and sub-committee elections',intro:'Vote for each position below. You can leave any position blank.',logo:'',fresh:true,positions:[
+  ...['President','Vice President','Secretary','Treasurer','Organizing Secretary','Public Relations Officer'].map(n=>PT(n,EX)),
+  ...['Diaspora Head','Project Coordinator','Editorial Head'].map(n=>PT(n,SUB))]});
+function draftFrom(c){const d=JSON.parse(JSON.stringify(c));d.positions.forEach(p=>{p.candText=p.candidates.map(x=>x.name).join('\n');p.photos=Object.fromEntries(p.candidates.filter(x=>x.photo).map(x=>[x.name,x.photo]))});return d}
+const candNames=p=>(p.candText||'').split('\n').map(s=>s.trim()).filter(Boolean);
+
+async function refresh(){
+  S.loading=true;
+  try{S.d=await api('dashboard',{key:S.key});S.err=''}
+  catch(e){if(e.auth){S.key=null;store.clear('election-admin-key')}S.err=e.message}
+  S.loading=false;
+}
+
+/* ---------- header ---------- */
+function header(){
+  const c=S.d?.config;
+  $('#title').textContent=c?.title?c.title:'Election admin';
+  $('#intro').textContent=S.key&&S.d?'Organiser dashboard':'Only the organiser can use this page.';
+  const st=$('#status');st.hidden=!S.d;if(S.d){st.textContent={draft:'Draft',open:'Voting open',closed:'Voting closed'}[S.d.status];st.className='pill '+S.d.status}
+  $('#logout').hidden=!S.key;
+}
+const tabs=cur=>`<nav class="tabs scroll">${[['setup','Setup'],['codes','Voter codes'],['results','Results']].map(([k,l])=>`<a href="#${k}" ${k===cur?'aria-current="page"':''}>${l}</a>`).join('')}</nav>`;
+function statusBar(){
+  const d=S.d,c=d.config,st=d.status,n=d.ballots.length,issued=d.codes.length,used=d.codes.filter(x=>x.used).length;
+  let btns='';
+  if(!c)btns='<span class="muted">Save the setup to create the election.</span>';
+  else if(st==='draft')btns=`<button class="btn primary" data-act="status" data-s="open" ${issued?'':'disabled'}>Open voting</button>${issued?'':'<span class="muted">Generate voter codes first.</span>'}`;
+  else if(st==='open')btns='<button class="btn danger" data-act="status" data-s="closed">Close voting</button>';
+  else btns='<button class="btn" data-act="status" data-s="open">Reopen voting</button>';
+  if(c&&st!=='draft'&&n===0)btns+='<button class="btn" data-act="status" data-s="draft">Back to draft</button>';
+  return `<div class="status-bar card"><div><b>${c?{draft:'Draft',open:'Voting open',closed:'Voting closed'}[st]:'Not created'}</b> <span class="muted">· ${issued} codes · ${used} used · ${n} ballots</span></div><div class="row-btns" style="margin:0">${btns}<button class="btn" data-act="refresh">Refresh</button></div></div><p class="msg" id="stMsg"></p>`;
+}
+
+/* ---------- login ---------- */
+function renderLogin(){
+  $('#app').innerHTML=`<div class="card login"><h2>Organiser sign-in</h2><p class="muted">Enter the admin key that the Apps Script setup gave you.</p>
+  <form id="loginForm"><label for="keyIn">Admin key</label><input type="password" id="keyIn" autocomplete="current-password" required>
+  <label class="toggle"><input type="checkbox" id="remember"> Remember on this device</label>
+  <div class="row-btns"><button class="btn primary" type="submit">Sign in</button></div><p class="msg err" id="loginMsg">${esc(S.err)}</p></form></div>`;
+}
+
+/* ---------- setup ---------- */
+function strip(i){
+  const p=S.draft.positions[i],names=candNames(p);p.photos=p.photos||{};
+  if(!names.length)return '';
+  return (names.length===1?'<p class="note" style="margin:0 0 12px">One candidate: voters will vote Yes or No. Elected only if Yes beats No.</p>':'')+
+  `<p style="font-weight:600;margin:0 0 6px;font-size:15px">Photos (optional)</p><div class="ph-list">${names.map((n,j)=>{const u=p.photos[n]||'';
+    return `<div class="ph">${av(u,n)}<span class="nm">${esc(n)}</span><div class="ctl"><input type="url" aria-label="Photo link for ${esc(n)}" placeholder="https://… or images/name.jpg" data-ph="${i}" data-n="${esc(n)}" value="${esc(u)}"><button type="button" class="btn" data-act="upload" data-i="${i}" data-n="${esc(n)}">Upload</button></div></div>`}).join('')}</div>`;
+}
+const logoBox=()=>`${safeUrl(S.draft.logo)?av(S.draft.logo,'','logo-prev'):''}<input type="url" id="logoIn" placeholder="https://… or images/logo.png" style="flex:1;min-width:200px"><button type="button" class="btn" data-act="upload" data-kind="logo">Upload</button>`;
+function renderSetup(){
+  if(!S.draft||!S.draftDirty)S.draft=S.d.config?draftFrom(S.d.config):template();
+  const d=S.draft,locked=S.d.status!=='draft',dis=locked?'disabled':'';
+  $('#app').innerHTML=tabs('setup')+statusBar()+
+  (d.fresh?'<p class="note">Your nine positions are ready, set to one pick and one seat each. Add the candidates for each position (one per line), change any voting method you need, then click Save setup.</p>':'')+
+  (locked?'<p class="note">Positions, candidates and voting methods are locked once voting has opened. Titles, sections and photos can still change.</p>':'')+
+  `<div class="field"><label for="f-title">Election title</label><input type="text" id="f-title" data-k="title"></div>
+  <div class="field"><label for="f-intro">Note shown to voters</label><input type="text" id="f-intro" data-k="intro"></div>
+  <div class="field"><label for="logoIn">Logo (optional)</label><div class="row-btns" style="margin:0" id="logoBox">${logoBox()}</div></div>
+  <h2 style="font-size:26px;margin:26px 0 12px">Positions</h2>
+  <div class="pcards">${d.positions.map((p,i)=>`<fieldset class="card pcard"><legend>${i+1}. ${esc(p.name||'New position')}</legend>
+    <div class="field"><label for="pn-${i}">Position name</label><input type="text" id="pn-${i}" data-p="${i}" data-f="name" ${dis}></div>
+    <div class="field"><label for="pg-${i}">Section</label><input type="text" id="pg-${i}" data-p="${i}" data-f="group" list="groupList" placeholder="e.g. Executive committee"></div>
+    <div class="two"><div class="field"><label for="pm-${i}">Voting method</label><select id="pm-${i}" data-p="${i}" data-f="method" ${dis}>
+      ${['plurality','approval','ranked'].map(k=>`<option value="${k}" ${p.method===k?'selected':''}>${METHODS[k]}</option>`).join('')}</select></div>
+    <div class="field"><label for="ps-${i}">Seats</label><input type="number" min="1" id="ps-${i}" data-p="${i}" data-f="seats" ${dis}></div></div>
+    <div class="field"><label for="pc-${i}">Candidates, one per line</label><textarea id="pc-${i}" data-p="${i}" data-f="candText" ${dis}></textarea></div>
+    <div id="ph-${i}">${strip(i)}</div>
+    ${locked?'':`<button type="button" class="btn danger" data-act="rmpos" data-i="${i}">Remove position</button>`}</fieldset>`).join('')}</div>
+  <datalist id="groupList">${[...new Set([EX,SUB,...d.positions.map(p=>(p.group||'').trim()).filter(Boolean)])].map(g=>`<option value="${esc(g)}">`).join('')}</datalist>
+  <div class="row-btns">${locked?'':'<button class="btn" data-act="addpos">Add position</button>'}<button class="btn primary" data-act="save">Save setup</button><span class="msg" id="saveMsg"></span></div>
+  <p class="muted" style="font-size:14px;margin-top:14px">One pick: top vote-getters win the seats. Approval: voters tick any number, most approvals win. Ranked choice: instant runoff; with several seats it repeats with earlier winners removed. A position with one candidate becomes a Yes / No vote. Photos: upload one (stored in your Google Drive) or paste a link, including a path to an image in your GitHub repo such as images/kofi.jpg.</p>`;
+  $('#f-title').value=d.title||'';$('#f-intro').value=d.intro||'';$('#logoIn').value=d.logo||'';
+  d.positions.forEach((p,i)=>{$('#pg-'+i).value=p.group||'';$('#pn-'+i).value=p.name;$('#ps-'+i).value=p.seats;$('#pc-'+i).value=p.candText});
+}
+function buildConfig(){
+  const d=S.draft,errs=[],old=S.d.config;
+  const positions=d.positions.map((p,i)=>{
+    const name=(p.name||'').trim(),names=candNames(p),seats=Math.floor(+p.seats);
+    if(!name)errs.push(`Position ${i+1} needs a name.`);
+    if(!names.length)errs.push(`${name||'Position '+(i+1)} needs at least one candidate.`);
+    if(new Set(names.map(n=>n.toLowerCase())).size!==names.length)errs.push(`${name} lists a candidate twice.`);
+    if(!(seats>=1))errs.push(`${name} needs at least 1 seat.`);else if(names.length&&seats>names.length)errs.push(`${name} has more seats than candidates.`);
+    const prev=((old?.positions||[]).find(x=>x.id===p.id)||{}).candidates||[],ph=p.photos||{};
+    return {id:p.id,name,group:(p.group||'').trim(),method:p.method,seats,candidates:names.map(n=>({id:(prev.find(c=>c.name===n)||{}).id||'c'+rid(6),name:n,...(ph[n]?{photo:ph[n].trim()}:{})}))};
+  });
+  if(!positions.length)errs.push('Add at least one position.');
+  for(const p of positions)for(const c of p.candidates)if(c.photo&&!safeUrl(c.photo))errs.push(`The photo link for ${c.name} must start with https:// or be a path like images/name.jpg.`);
+  if(d.logo&&!safeUrl(d.logo.trim()))errs.push('The logo link must start with https:// or be a path like images/logo.png.');
+  return {errs,config:{title:(d.title||'').trim()||'Election',intro:(d.intro||'').trim(),logo:(d.logo||'').trim(),positions}};
+}
+
+/* ---------- codes ---------- */
+function renderCodes(){
+  const codes=S.d.codes,unused=codes.filter(c=>!c.used),voteUrl=new URL('index.html',location.href).href.replace(/index\.html$/,'');
+  $('#app').innerHTML=tabs('codes')+statusBar()+`
+  <div class="card"><h2 style="font-size:22px">Link for voters</h2><p>Share this link together with each person’s code.</p>
+   <div class="row-btns" style="margin-top:8px"><input type="text" readonly value="${esc(voteUrl)}" id="voteUrl" style="flex:1;min-width:220px"><button class="btn" data-act="copylink">Copy link</button></div></div>
+  <div class="card" style="margin-top:18px"><h2 style="font-size:22px">Generate voter codes</h2>
+   <p>One code per eligible voter. Each code can vote once. Ballots are stored without their code, so votes stay anonymous, though you can see which codes have voted.</p>
+   <div class="two" style="max-width:520px;align-items:end"><div class="field" style="margin:0"><label for="genN">How many new codes</label><input type="number" id="genN" min="1" max="2000" value="50"></div>
+   <button class="btn primary" data-act="gen">Generate</button></div><p class="msg" id="genMsg">${esc(S.genMsg)}</p></div>
+  <div class="card" style="margin-top:18px"><div class="status-bar" style="margin:0"><h2 style="font-size:22px">All codes (${codes.length}, ${unused.length} unused)</h2>
+   <div class="row-btns" style="margin:0"><button class="btn" data-act="copycodes" ${unused.length?'':'disabled'}>Copy unused codes</button><button class="btn" data-act="csv" ${codes.length?'':'disabled'}>Download CSV</button></div></div>
+   ${codes.length?`<div class="codes">${codes.map(c=>`<span class="${c.used?'used':''}" title="${c.used?'Used':'Not used yet'}">${esc(c.code)}</span>`).join('')}</div>`:'<p class="muted">No codes yet.</p>'}
+   <p class="muted" style="font-size:14px">Crossed-out codes have already voted. The same list is in the Codes tab of your Google Sheet.</p></div>`;
+}
+
+/* ---------- results ---------- */
+let lastA=null;
+function renderResults(){
+  const d=S.d,c=d.config;
+  if(!c&&!S.sample){$('#app').innerHTML=tabs('results')+statusBar()+'<p>Save the setup first, or preview with sample data.</p><label class="toggle"><input type="checkbox" id="smp"> Preview with sample data</label>';return}
+  let A;
+  if(S.sample){const cfg=demoCfg(c||template()),s=sample(cfg);A=analyze(cfg,s.issued,s.ballots)}else A=analyze(c,d.codes.length,d.ballots);
+  lastA=A;
+  const n=A.races.length,dec=A.races.filter(r=>r.decided).length,close=A.races.filter(r=>r.close),ties=A.races.filter(r=>r.tie);
+  const finding=!A.valid?'No ballots yet':`${dec} of ${n} races decided`+(ties.length?`, ${ties.length} tied`:'')+(close.length?`, ${close.length} close`:'');
+  const totalAbst=A.races.reduce((s,r)=>s+r.abst,0),slots=A.valid*n;
+  $('#app').innerHTML=tabs('results')+statusBar()+
+  `<div class="row-btns" style="margin:0 0 14px;justify-content:space-between"><label class="toggle"><input type="checkbox" id="smp" ${S.sample?'checked':''}> Preview with sample data</label>
+   <span>${!S.sample&&d.status==='closed'?`<button class="btn primary" data-act="publish">${d.results?'Update published results':'Publish results to voters'}</button>${d.results?' <button class="btn" data-act="unpublish">Unpublish</button>':''}`:'<span class="muted" style="font-size:14px">Publishing is available after voting closes.</span>'}</span></div>
+  ${S.sample?'<div class="sample">Sample data: 146 made-up ballots generated in your browser. Nothing is saved.</div>':''}
+  <h2 class="finding">${esc(finding)}</h2>
+  ${metro(A.races.map(r=>({label:r.name,sub:r.tie?'Tie':r.close?'Close':r.rejected?'Not elected':r.decided?'Decided':'No votes',cls:r.tie?'tie':r.close?'close':r.decided?'done':'skip'})))}
+  <div class="kpis">
+   <div class="kpi"><b>${esc(pct(A.turnout*100))}</b><span>Turnout · ${A.valid} of ${A.issued} codes used</span></div>
+   <div class="kpi"><b>${A.valid}</b><span>Ballots cast</span></div>
+   <div class="kpi"><b>${esc(pct(slots?totalAbst/slots*100:0))}</b><span>Of race choices left blank</span></div>
+   <div class="kpi ${close.length+ties.length?'alert':''}"><b>${close.length+ties.length}</b><span>Close or tied races</span></div>
+  </div>
+  <h3 style="font-size:20px">Ballots over time</h3>
+  <svg id="tchart" role="img" aria-label="Cumulative ballots over time"></svg>
+  ${sectioned(A.races,raceHtml,s=>`<div class="races">${s}</div>`)}
+  <p class="muted" style="font-size:14px;margin-top:20px">Close race: winning margin under 5 percentage points, or 2 votes or fewer. Shares are of ballots that voted in that race; for ranked choice, of ballots still counting in the final round. Live results refresh every 30 seconds.</p>`;
+  ro.disconnect();ro.observe($('#tchart'));drawTurnout();
+}
+function raceHtml(r){
+  const won=new Set(r.winners),tied=new Set(r.tied),pics=r.rows.some(x=>safeUrl(x.photo));
+  const flags=(r.tie?'<span class="tag tie">Tie, needs a decision</span>':'')+(r.close?'<span class="tag close">Close</span>':'')+(r.decided&&!r.close&&!r.rejected?'<span class="tag won">Decided</span>':'')+(r.uncontested?'<span class="tag">Uncontested</span>':'')+(r.rejected?'<span class="tag tie">Not elected</span>':'');
+  const bars=r.rows.map(x=>`<div class="bar ${won.has(x.id)?'win':''} ${tied.has(x.id)?'tied':''}"><span class="nm">${pics&&x.id!==NO?av(x.photo,x.name):''}${esc(x.name)}${won.has(x.id)?' · elected':''}</span><span class="tr"><i style="width:${Math.min(100,x.pct)}%"></i></span><span class="v">${x.votes==null?'out':x.votes+' · '+pct(x.pct)}</span></div>`).join('');
+  const m=r.marginVotes!=null?`${r.marginVotes} vote${r.marginVotes===1?'':'s'} · ${(Math.round(r.marginPct*10)/10).toFixed(1)} pts`:'—';
+  let extra='';
+  if(r.method==='ranked'&&r.runs?.length){
+    const names=Object.fromEntries(r.rows.map(x=>[x.id,x.name]));
+    extra=r.runs.map(run=>`<details><summary>Runoff rounds${r.seats>1?' · seat '+run.seat:''} (${run.rounds.length})</summary><div class="scroll"><table class="rounds"><thead><tr><th>Candidate</th>${run.rounds.map((_,i)=>`<th>R${i+1}</th>`).join('')}</tr></thead><tbody>
+      ${Object.keys(run.rounds[0].cnt).map(id=>`<tr><td>${esc(names[id])}</td>${run.rounds.map(rd=>`<td>${id in rd.cnt?rd.cnt[id]+(rd.elim===id?' ✕':''):'—'}</td>`).join('')}</tr>`).join('')}
+      <tr><td class="muted">No choices left</td>${run.rounds.map(rd=>`<td class="muted">${rd.ex}</td>`).join('')}</tr></tbody></table></div>
+      ${run.tb?'<p class="muted" style="font-size:14px">A tie for last place was broken by earlier-round counts.</p>':''}</details>`).join('')+
+      `<details><summary>First-choice votes</summary>${r.rows.map(x=>`<div class="bar"><span class="nm">${esc(x.name)}</span><span class="tr"><i style="width:${x.firstPct}%"></i></span><span class="v">${x.first} · ${pct(x.firstPct)}</span></div>`).join('')}</details>`;
+  }
+  return `<article class="card race"><header><h3>${esc(r.name)}</h3><span class="tag">${esc(METHODS[r.method])}${r.seats>1?' · '+r.seats+' seats':''}</span>${flags}</header>${bars}
+  <dl class="facts"><div><dt>${r.method==='yesno'?'Yes minus No':'Winning margin'}</dt><dd>${esc(m)}</dd></div><div><dt>Voted in race</dt><dd>${r.part} of ${r.total}</dd></div>
+  <div><dt>Left blank</dt><dd>${r.abst}${r.total?' · '+pct(r.abst/r.total*100):''}</dd></div>
+  ${r.method==='plurality'&&r.seats>1?`<div><dt>Picked fewer than ${r.seats}</dt><dd>${r.under}</dd></div>`:''}</dl>${extra}</article>`;
+}
+function drawTurnout(){
+  const svg=$('#tchart');if(!svg||!lastA)return;
+  const w=svg.clientWidth||600,h=220,A=lastA,t=[...A.times].sort((a,b)=>a-b);
+  svg.setAttribute('viewBox',`0 0 ${w} ${h}`);
+  if(!t.length){svg.innerHTML=`<text x="${w/2}" y="${h/2}" text-anchor="middle" fill="currentColor" opacity=".6" font-size="15">No ballots yet</text>`;return}
+  const L=44,R=16,T=18,B=30,t0=t[0],t1=Math.max(t[t.length-1],t0+6e4),ymax=Math.max(A.issued,t.length,1);
+  const x=v=>L+(v-t0)/(t1-t0)*(w-L-R),y=v=>h-B-v/ymax*(h-T-B);
+  let d=`M${x(t0)},${y(0)}`;t.forEach((v,i)=>{d+=`L${x(v)},${y(i)}L${x(v)},${y(i+1)}`});
+  svg.innerHTML=`<g font-size="12" fill="currentColor">
+   <line x1="${L}" x2="${w-R}" y1="${y(0)}" y2="${y(0)}" stroke="currentColor" opacity=".25"/>
+   <line x1="${L}" x2="${w-R}" y1="${y(A.issued)}" y2="${y(A.issued)}" stroke="var(--red)" stroke-dasharray="5 4"/>
+   <text x="${w-R}" y="${y(A.issued)-6}" text-anchor="end" fill="var(--red)">${A.issued} codes issued</text>
+   <path d="${d}L${x(t1)},${y(t.length)}L${x(t1)},${y(0)}Z" fill="var(--blue)" opacity=".12"/><path d="${d}L${x(t1)},${y(t.length)}" fill="none" stroke="var(--blue)" stroke-width="3"/>
+   <text x="${L-8}" y="${y(0)+4}" text-anchor="end" opacity=".7">0</text>
+   <text x="${L-8}" y="${y(t.length)+4}" text-anchor="end" font-weight="700">${t.length}</text>
+   <text x="${L}" y="${h-8}" opacity=".7">${esc(fmtT(t0))}</text>
+   <text x="${w-R}" y="${h-8}" text-anchor="end" opacity=".7">${esc(fmtT(t1))}</text></g>`;
+}
+const ro=new ResizeObserver(()=>drawTurnout());
+
+/* ---------- router ---------- */
+function render(){
+  header();
+  if(!window.ELECTION_API){$('#app').innerHTML='<div class="card login"><h2>Not connected yet</h2><p>Paste your Apps Script web app URL into <b>config.js</b>, then reload this page.</p></div>';return}
+  if(!S.key){renderLogin();return}
+  if(!S.d){$('#app').innerHTML=S.err?`<div class="card login"><h2>Can’t load the election</h2><p>${esc(S.err)}</p><div class="row-btns"><button class="btn primary" data-act="refresh">Try again</button></div></div>`:'<p class="muted">Loading the election…</p>';return}
+  const r=route();
+  if(r==='setup')renderSetup();else if(r==='codes')renderCodes();else renderResults();
+}
+async function reload(){await refresh();render()}
+
+/* ---------- events ---------- */
+document.addEventListener('input',e=>{
+  const t=e.target;if(!S.draft)return;
+  if(t.dataset.k){S.draft[t.dataset.k]=t.value;S.draftDirty=true}
+  if(t.id==='logoIn'){S.draft.logo=t.value;S.draftDirty=true}
+  if(t.dataset.ph!=null){const p=S.draft.positions[+t.dataset.ph];p.photos=p.photos||{};if(t.value.trim())p.photos[t.dataset.n]=t.value.trim();else delete p.photos[t.dataset.n];S.draftDirty=true}
+  if(t.dataset.p!=null&&t.dataset.f){S.draft.positions[+t.dataset.p][t.dataset.f]=t.dataset.f==='seats'?+t.value:t.value;S.draftDirty=true;
+    if(t.dataset.f==='candText'){const box=$('#ph-'+t.dataset.p);if(box)box.innerHTML=strip(+t.dataset.p)}}
+});
+document.addEventListener('change',e=>{
+  const t=e.target;
+  if(t.id==='smp'){S.sample=t.checked;render();return}
+  if(t.dataset.ph!=null){const i=+t.dataset.ph;$('#ph-'+i).innerHTML=strip(i);return}
+  if(t.id==='logoIn'){$('#logoBox').innerHTML=logoBox();$('#logoIn').value=S.draft.logo||'';return}
+  if(t.dataset.f==='method'&&S.draft){S.draft.positions[+t.dataset.p].method=t.value;S.draftDirty=true}
+});
+document.addEventListener('submit',async e=>{
+  if(e.target.id!=='loginForm')return;e.preventDefault();
+  const key=$('#keyIn').value.trim(),remember=$('#remember').checked;
+  say('loginMsg','Checking…');
+  try{await api('login',{key});S.key=key;store.set('election-admin-key',key,remember);S.err='';$('#app').innerHTML='<p class="muted">Loading the election…</p>';await reload()}
+  catch(err){say('loginMsg',err.message,'err')}
+});
+let pickTarget=null;
+async function shrink(file,max){
+  try{
+    const bm=await createImageBitmap(file),s=Math.min(1,max/Math.max(bm.width,bm.height));
+    const cv=document.createElement('canvas');cv.width=Math.round(bm.width*s);cv.height=Math.round(bm.height*s);
+    const g=cv.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,cv.width,cv.height);g.drawImage(bm,0,0,cv.width,cv.height);
+    return cv.toDataURL('image/jpeg',.86);
+  }catch{return null}
+}
+$('#filePick').addEventListener('change',async e=>{
+  const f=e.target.files[0],tg=pickTarget;e.target.value='';pickTarget=null;
+  if(!f||!tg||!S.draft)return;
+  const data=await shrink(f,tg.kind==='logo'?600:480);
+  if(!data){say('saveMsg','That image couldn’t be read. Try a JPEG or PNG.','err');return}
+  say('saveMsg','Uploading image to your Google Drive…');
+  try{
+    const j=await api('uploadImage',{key:S.key,dataUrl:data,name:(tg.n||'logo')+'.jpg'});
+    if(tg.kind==='logo'){S.draft.logo=j.url;$('#logoBox').innerHTML=logoBox();$('#logoIn').value=j.url}
+    else{const p=S.draft.positions[tg.i];p.photos=p.photos||{};p.photos[tg.n]=j.url;$('#ph-'+tg.i).innerHTML=strip(tg.i)}
+    S.draftDirty=true;say('saveMsg','Image added. Click Save setup to apply it.','ok');
+  }catch(err){say('saveMsg',err.message,'err')}
+});
+document.addEventListener('click',async e=>{
+  const b=e.target.closest('[data-act]');if(!b)return;
+  const a=b.dataset.act;
+  if(a==='logout'){S.key=null;S.d=null;S.draft=null;S.draftDirty=false;store.clear('election-admin-key');render();return}
+  if(a==='refresh'){b.disabled=true;await reload();return}
+  if(a==='addpos'){S.draft.positions.push(PT('',''));S.draftDirty=true;renderSetup();return}
+  if(a==='rmpos'){S.draft.positions.splice(+b.dataset.i,1);S.draftDirty=true;renderSetup();return}
+  if(a==='upload'){pickTarget=b.dataset.kind==='logo'?{kind:'logo'}:{kind:'cand',i:+b.dataset.i,n:b.dataset.n};$('#filePick').click();return}
+  if(a==='save'){
+    const {errs,config}=buildConfig();
+    if(errs.length){say('saveMsg',errs.join(' '),'err');return}
+    b.disabled=true;say('saveMsg','Saving…');
+    try{await api('saveConfig',{key:S.key,config});S.draftDirty=false;S.draft=null;await reload();say('saveMsg','Saved.','ok')}
+    catch(err){b.disabled=false;say('saveMsg',err.message,'err')}
+    return;
+  }
+  if(a==='status'){
+    const s=b.dataset.s;
+    if(s==='closed'&&!confirmClose(b))return;
+    b.disabled=true;
+    try{await api('setStatus',{key:S.key,status:s});await reload()}catch(err){b.disabled=false;say('stMsg',err.message,'err')}
+    return;
+  }
+  if(a==='gen'){
+    const n=Math.floor(+$('#genN').value);if(!(n>=1&&n<=2000)){say('genMsg','Choose between 1 and 2000.','err');return}
+    b.disabled=true;say('genMsg','Generating…');
+    try{const j=await api('genCodes',{key:S.key,n});S.genMsg=`${j.added.length} new codes added.`;await reload()}catch(err){b.disabled=false;say('genMsg',err.message,'err')}
+    return;
+  }
+  if(a==='copycodes'||a==='copylink'){
+    const text=a==='copylink'?$('#voteUrl').value:S.d.codes.filter(c=>!c.used).map(c=>c.code).join('\n');
+    try{await navigator.clipboard.writeText(text);b.textContent='Copied'}catch{b.textContent='Copy blocked: select the text instead'}
+    return;
+  }
+  if(a==='csv'){
+    const csv='Code,Used\n'+S.d.codes.map(c=>`${c.code},${c.used?'yes':'no'}`).join('\n');
+    const url=URL.createObjectURL(new Blob([csv],{type:'text/csv'})),l=document.createElement('a');
+    l.href=url;l.download='voter-codes.csv';document.body.appendChild(l);l.click();l.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+    return;
+  }
+  if(a==='publish'){
+    const A=analyze(S.d.config,S.d.codes.length,S.d.ballots);
+    const nm=(r,id)=>id===NO?'No':(r.rows.find(x=>x.id===id)||{}).name;
+    const results={publishedAt:Date.now(),valid:A.valid,issued:A.issued,races:A.races.map(r=>({name:r.name,group:r.group,method:r.method,seats:r.seats,rejected:!!r.rejected,
+      tied:r.tied.map(id=>nm(r,id)),rows:r.rows.map(x=>({name:x.name,votes:x.votes??0,pct:Math.round((x.pct||0)*10)/10,won:r.winners.includes(x.id),...(x.photo?{photo:x.photo}:{})}))}))};
+    b.disabled=true;
+    try{await api('publish',{key:S.key,results});await reload();say('stMsg','Results published. Voters now see them on the ballot page.','ok')}catch(err){b.disabled=false;say('stMsg',err.message,'err')}
+    return;
+  }
+  if(a==='unpublish'){b.disabled=true;try{await api('unpublish',{key:S.key});await reload()}catch(err){say('stMsg',err.message,'err')}}
+});
+function confirmClose(b){
+  if(b.dataset.armed)return true;
+  b.dataset.armed='1';b.textContent='Click again to close voting';setTimeout(()=>{if(b.isConnected){delete b.dataset.armed;b.textContent='Close voting'}},5000);
+  return false;
+}
+window.addEventListener('hashchange',()=>{render();if(S.d&&S.key&&route()!=='setup')reload()});
+setInterval(()=>{if(S.d&&S.key&&route()==='results'&&!S.sample&&!document.hidden)reload()},30000);
+
+if(S.key)reload();else render();
+}
+</script>
+</body>
+</html>
