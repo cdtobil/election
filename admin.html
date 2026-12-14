@@ -292,7 +292,7 @@ function buildConfig(){
 
 /* ---------- codes ---------- */
 function renderCodes(){
-  const codes=S.d.codes,unused=codes.filter(c=>!c.used),voteUrl=new URL('index.html',location.href).href.replace(/index\.html$/,'');
+  const d=S.d,codes=S.d.codes,unused=codes.filter(c=>!c.used),voteUrl=new URL('index.html',location.href).href.replace(/index\.html$/,'');
   $('#app').innerHTML=tabs('codes')+statusBar()+`
   <div class="card"><h2 style="font-size:22px">Link for voters</h2><p>Share this link together with each person’s code.</p>
    <div class="row-btns" style="margin-top:8px"><input type="text" readonly value="${esc(voteUrl)}" id="voteUrl" style="flex:1;min-width:220px"><button class="btn" data-act="copylink">Copy link</button></div></div>
@@ -303,7 +303,12 @@ function renderCodes(){
   <div class="card" style="margin-top:18px"><div class="status-bar" style="margin:0"><h2 style="font-size:22px">All codes (${codes.length}, ${unused.length} unused)</h2>
    <div class="row-btns" style="margin:0"><button class="btn" data-act="copycodes" ${unused.length?'':'disabled'}>Copy unused codes</button><button class="btn" data-act="csv" ${codes.length?'':'disabled'}>Download CSV</button></div></div>
    ${codes.length?`<div class="codes">${codes.map(c=>`<span class="${c.used?'used':''}" title="${c.used?'Used':'Not used yet'}">${esc(c.code)}</span>`).join('')}</div>`:'<p class="muted">No codes yet.</p>'}
-   <p class="muted" style="font-size:14px">Crossed-out codes have already voted. The same list is in the Codes tab of your Google Sheet.</p></div>`;
+   <p class="muted" style="font-size:14px">Crossed-out codes have already voted. The same list is in the Codes tab of your Google Sheet.</p></div>
+  <div class="card" style="margin-top:18px;border:2px solid var(--red)"><h2 style="font-size:22px">Reset voting and start from zero</h2>
+   <p>Deletes <b>all ${d.ballots.length} ballots</b> and <b>all ${codes.length} voter codes</b>, removes any published results, and puts the election back into Draft. Your positions, candidates and photos are kept. Old codes stop working; you then generate new ones.</p>
+   <p class="muted" style="font-size:14px">Before deleting, the old ballots and codes are copied into “Backup …” tabs in your Google Sheet, in case you need them.</p>
+   <div class="two" style="max-width:520px;align-items:end"><div class="field" style="margin:0"><label for="resetIn">Type RESET to confirm</label><input type="text" id="resetIn" autocomplete="off" spellcheck="false"></div>
+   <button class="btn danger" data-act="reset">Reset everything</button></div><p class="msg" id="resetMsg"></p></div>`;
 }
 
 /* ---------- results ---------- */
@@ -462,6 +467,14 @@ document.addEventListener('click',async e=>{
   if(a==='logout'){S.key=null;S.d=null;S.draft=null;S.draftDirty=false;store.clear('election-admin-key');render();return}
   if(a==='refresh'){b.disabled=true;await reload();return}
   if(a==='loadslate'){const t=template();t.title=S.draft.title||t.title;t.intro=S.draft.intro||t.intro;t.logo=S.draft.logo||'';S.draft=t;S.draftDirty=true;renderSetup();window.scrollTo(0,0);return}
+  if(a==='reset'){
+    if(($('#resetIn').value||'').trim()!=='RESET'){say('resetMsg','Type RESET (in capitals) in the box first.','err');return}
+    b.disabled=true;say('resetMsg','Resetting…');
+    try{const j=await api('reset',{key:S.key,confirm:'RESET'});S.genMsg='';S.sample=false;await reload();
+      say('resetMsg','Done. All ballots and codes were cleared and the election is back in Draft.'+(j.backedUp&&j.backedUp.length?' Backups: '+j.backedUp.join(', ')+'.':''),'ok')}
+    catch(err){b.disabled=false;say('resetMsg',/Unknown action/.test(err.message)?'Your Apps Script hasn’t been updated yet. Paste in the new Code.gs and deploy a new version (see the steps), then try again.':err.message,'err')}
+    return;
+  }
   if(a==='resetpos'){const i=+b.dataset.i,n=b.dataset.n;setPos(i,n,50,25,1);for(const z of document.querySelectorAll('[data-zoom="'+i+'"]'))if(z.dataset.n===n)z.value=1;return}
   if(a==='addpos'){S.draft.positions.push(PT('',''));S.draftDirty=true;renderSetup();return}
   if(a==='rmpos'){S.draft.positions.splice(+b.dataset.i,1);S.draftDirty=true;renderSetup();return}
