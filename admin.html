@@ -20,11 +20,18 @@ fieldset.pcard legend{font-weight:800;font-size:18px;padding:0;margin-bottom:10p
 .codes{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:6px;font:600 15px/1.4 ui-monospace,Menlo,monospace;margin-top:12px}
 .codes span{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:6px 10px}
 .codes span.used{text-decoration:line-through;color:var(--mute)}
-.ph-list{display:grid;gap:10px;margin:0 0 12px}
-.ph{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 10px;align-items:center}
-.ph .nm{font-weight:600}
-.ph .ctl{grid-column:2;display:flex;gap:8px;align-items:center}
-.ph .ctl input{min-height:40px;padding:6px 10px;font-size:15px}
+.ph-list{display:grid;gap:14px;margin:0 0 12px}
+.phc{display:grid;grid-template-columns:112px minmax(0,1fr);gap:12px;align-items:start}
+.frame{border-radius:10px;overflow:hidden;border:2px solid var(--line);touch-action:none;user-select:none}
+.frame.can{cursor:grab}.frame.can:active{cursor:grabbing}
+.frame img{pointer-events:none}
+.phc-r{display:grid;gap:6px}
+.phc-r .nm{font-weight:700;line-height:1.25}
+.phc-r .ctl{display:flex;gap:8px;align-items:center}
+.phc-r input[type=url]{min-height:40px;padding:6px 10px;font-size:15px}
+.zoom{display:flex;gap:8px;align-items:center;font-size:14px;color:var(--mute);font-weight:500;margin:0}
+.zoom input{flex:1;accent-color:var(--blue)}
+.hint{font-size:13px;color:var(--mute);margin:0}
 .logo-prev{height:64px;width:auto;max-width:220px;object-fit:contain;border-radius:8px;border:1px solid var(--line);background:#fff}
 .finding{font-size:clamp(26px,4vw,40px);margin:4px 0 18px}
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));border-top:3px solid var(--ink);border-bottom:1px solid var(--line);margin-bottom:24px}
@@ -57,7 +64,7 @@ fieldset.pcard legend{font-weight:800;font-size:18px;padding:0;margin-bottom:10p
 
 <script>
 {
-const {esc,api,av,safeUrl,metro,sectioned,isYN,mLabel,NO,fmtT,pct,METHODS}=EL;
+const {esc,api,av,safeUrl,portrait,parsePhoto,photoUrl,imgStyle,metro,sectioned,isYN,mLabel,NO,fmtT,pct,METHODS}=EL;
 const $=s=>document.querySelector(s);
 const rid=n=>{const a='abcdefghijkmnpqrstuvwxyz23456789',b=crypto.getRandomValues(new Uint8Array(n));return [...b].map(x=>a[x%32]).join('')};
 const say=(id,t,cls)=>{const e=$('#'+id);if(e){e.textContent=t;e.className='msg '+(cls||'')}};
@@ -231,8 +238,13 @@ function strip(i){
   const p=S.draft.positions[i],names=candNames(p);p.photos=p.photos||{};
   if(!names.length)return '';
   return (names.length===1?'<p class="note" style="margin:0 0 12px">One candidate: voters will vote Yes or No. Elected only if Yes beats No.</p>':'')+
-  `<p style="font-weight:600;margin:0 0 6px;font-size:15px">Photos (optional)</p><div class="ph-list">${names.map((n,j)=>{const u=p.photos[n]||'';
-    return `<div class="ph">${av(u,n)}<span class="nm">${esc(n)}</span><div class="ctl"><input type="url" aria-label="Photo link for ${esc(n)}" placeholder="https://… or images/name.jpg" data-ph="${i}" data-n="${esc(n)}" value="${esc(u)}"><button type="button" class="btn" data-act="upload" data-i="${i}" data-n="${esc(n)}">Upload</button></div></div>`}).join('')}</div>`;
+  `<p style="font-weight:600;margin:0 0 6px;font-size:15px">Photos (optional)</p><div class="ph-list">${names.map(n=>{const u=p.photos[n]||'',pp=parsePhoto(u),has=!!safeUrl(u);
+    return `<div class="phc"><div class="frame ${has?'can':''}" data-drag="${i}" data-n="${esc(n)}" ${has?'tabindex="0" role="img" aria-label="Photo of '+esc(n)+'. Drag, or use arrow keys, to position it." title="Drag to move the photo in its frame"':''}>${portrait(u,n)}</div>
+     <div class="phc-r"><span class="nm">${esc(n)}</span>
+      ${has?`<label class="zoom">Zoom <input type="range" min="1" max="3" step="0.05" value="${pp.z}" data-zoom="${i}" data-n="${esc(n)}" aria-label="Zoom photo of ${esc(n)}"></label>
+      <p class="hint">Drag the photo to position it. <button type="button" class="linkbtn" style="min-height:0;padding:0" data-act="resetpos" data-i="${i}" data-n="${esc(n)}">Reset</button></p>`:''}
+      <div class="ctl"><input type="url" aria-label="Photo link for ${esc(n)}" placeholder="https://… or images/name.jpg" data-ph="${i}" data-n="${esc(n)}" value="${esc(pp.src)}"><button type="button" class="btn" data-act="upload" data-i="${i}" data-n="${esc(n)}">${has?'Change':'Upload'}</button></div>
+     </div></div>`}).join('')}</div>`;
 }
 const logoBox=()=>`${safeUrl(S.draft.logo)?av(S.draft.logo,'','logo-prev'):''}<input type="url" id="logoIn" placeholder="https://… or images/logo.png" style="flex:1;min-width:200px"><button type="button" class="btn" data-act="upload" data-kind="logo">Upload</button>`;
 function renderSetup(){
@@ -374,11 +386,37 @@ function render(){
 async function reload(){await refresh();render()}
 
 /* ---------- events ---------- */
+/* photo positioning */
+function setPos(i,n,x,y,z){
+  const p=S.draft.positions[i];if(!p||!p.photos||!p.photos[n])return;
+  const pp=parsePhoto(p.photos[n]);p.photos[n]=photoUrl(pp.src,x,y,z);S.draftDirty=true;
+  for(const f of document.querySelectorAll('.frame[data-drag="'+i+'"]'))if(f.dataset.n===n){const im=f.querySelector('img');if(im)im.style.cssText=imgStyle(parsePhoto(p.photos[n]))}
+}
+let drag=null;
+document.addEventListener('pointerdown',e=>{
+  const f=e.target.closest('.frame.can');if(!f||!S.draft)return;
+  const i=+f.dataset.drag,n=f.dataset.n,pp=parsePhoto(S.draft.positions[i].photos[n]);
+  drag={i,n,sx:e.clientX,sy:e.clientY,x:pp.x,y:pp.y,z:pp.z,w:f.clientWidth,h:f.clientHeight};
+  try{f.setPointerCapture(e.pointerId)}catch{}e.preventDefault();
+});
+document.addEventListener('pointermove',e=>{
+  if(!drag)return;const k=100/drag.z,cl=v=>Math.min(100,Math.max(0,v));
+  setPos(drag.i,drag.n,cl(drag.x-(e.clientX-drag.sx)/drag.w*k),cl(drag.y-(e.clientY-drag.sy)/drag.h*k),drag.z);
+});
+document.addEventListener('pointerup',()=>{drag=null});
+document.addEventListener('pointercancel',()=>{drag=null});
+document.addEventListener('keydown',e=>{
+  const f=e.target.closest&&e.target.closest('.frame.can');if(!f||!S.draft)return;
+  const d={ArrowLeft:[2,0],ArrowRight:[-2,0],ArrowUp:[0,2],ArrowDown:[0,-2]}[e.key];if(!d)return;e.preventDefault();
+  const i=+f.dataset.drag,n=f.dataset.n,pp=parsePhoto(S.draft.positions[i].photos[n]),cl=v=>Math.min(100,Math.max(0,v));
+  setPos(i,n,cl(pp.x+d[0]),cl(pp.y+d[1]),pp.z);
+});
 document.addEventListener('input',e=>{
   const t=e.target;if(!S.draft)return;
+  if(t.dataset.zoom!=null){const i=+t.dataset.zoom,pp=parsePhoto(S.draft.positions[i].photos[t.dataset.n]);setPos(i,t.dataset.n,pp.x,pp.y,+t.value);return}
   if(t.dataset.k){S.draft[t.dataset.k]=t.value;S.draftDirty=true}
   if(t.id==='logoIn'){S.draft.logo=t.value;S.draftDirty=true}
-  if(t.dataset.ph!=null){const p=S.draft.positions[+t.dataset.ph];p.photos=p.photos||{};if(t.value.trim())p.photos[t.dataset.n]=t.value.trim();else delete p.photos[t.dataset.n];S.draftDirty=true}
+  if(t.dataset.ph!=null){const p=S.draft.positions[+t.dataset.ph];p.photos=p.photos||{};const old=parsePhoto(p.photos[t.dataset.n]);if(t.value.trim())p.photos[t.dataset.n]=photoUrl(t.value.trim(),old.x,old.y,old.z);else delete p.photos[t.dataset.n];S.draftDirty=true}
   if(t.dataset.p!=null&&t.dataset.f){S.draft.positions[+t.dataset.p][t.dataset.f]=t.dataset.f==='seats'?+t.value:t.value;S.draftDirty=true;
     if(t.dataset.f==='candText'){const box=$('#ph-'+t.dataset.p);if(box)box.innerHTML=strip(+t.dataset.p)}}
 });
@@ -424,6 +462,7 @@ document.addEventListener('click',async e=>{
   if(a==='logout'){S.key=null;S.d=null;S.draft=null;S.draftDirty=false;store.clear('election-admin-key');render();return}
   if(a==='refresh'){b.disabled=true;await reload();return}
   if(a==='loadslate'){const t=template();t.title=S.draft.title||t.title;t.intro=S.draft.intro||t.intro;t.logo=S.draft.logo||'';S.draft=t;S.draftDirty=true;renderSetup();window.scrollTo(0,0);return}
+  if(a==='resetpos'){const i=+b.dataset.i,n=b.dataset.n;setPos(i,n,50,25,1);for(const z of document.querySelectorAll('[data-zoom="'+i+'"]'))if(z.dataset.n===n)z.value=1;return}
   if(a==='addpos'){S.draft.positions.push(PT('',''));S.draftDirty=true;renderSetup();return}
   if(a==='rmpos'){S.draft.positions.splice(+b.dataset.i,1);S.draftDirty=true;renderSetup();return}
   if(a==='upload'){pickTarget=b.dataset.kind==='logo'?{kind:'logo'}:{kind:'cand',i:+b.dataset.i,n:b.dataset.n};$('#filePick').click();return}

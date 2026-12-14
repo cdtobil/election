@@ -50,6 +50,12 @@ label{font-weight:600;display:block;margin-bottom:4px;font-size:15px}
 .linkbtn{background:none;border:0;color:var(--blue);font-weight:600;padding:8px 0;min-height:44px}
 .sect{font-size:clamp(24px,3.4vw,32px);margin:34px 0 4px;padding-top:14px;border-top:4px solid var(--ink)}
 .av{width:44px;height:44px;border-radius:50%;object-fit:cover;flex:none;background:var(--line)}
+.avf{display:inline-block;overflow:hidden}
+.avf img,.pf img{width:100%;height:100%;object-fit:cover;display:block}
+.logo-prev.avf{width:auto}.logo-prev.avf img{height:64px;width:auto;object-fit:contain;transform:none!important}
+/* large portrait frame */
+.pf{display:block;aspect-ratio:4/5;width:100%;overflow:hidden;background:var(--line);position:relative}
+.pf-ini{position:absolute;inset:0;display:grid;place-items:center;font-size:44px;font-weight:800;color:var(--mute)}
 .av.ini{display:inline-grid;place-items:center;font-weight:800;font-size:15px;color:var(--mute)}
 
 /* ballot */
@@ -64,6 +70,20 @@ label{font-weight:600;display:block;margin-bottom:4px;font-size:15px}
 .opt[aria-pressed=true]{border-color:var(--blue)}
 .opt[aria-pressed=true] .mk{background:var(--blue);border-color:var(--blue);color:#fff}
 .opt .av{width:52px;height:52px}
+/* candidate cards with photos */
+.opts.cards{grid-template-columns:repeat(auto-fill,minmax(min(100%,180px),1fr));gap:14px}
+@media(max-width:480px){.opts.cards{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}}
+.opt.cardopt{flex-direction:column;align-items:stretch;padding:0;gap:0;overflow:hidden;border-radius:14px}
+.opt.cardopt .lbl{display:flex;align-items:center;gap:10px;padding:12px;line-height:1.25}
+.opt.cardopt[aria-pressed=true]{box-shadow:0 0 0 2px var(--blue)}
+/* yes / no */
+.yn{display:flex;flex-wrap:wrap;gap:20px;align-items:flex-end}
+.yn figure{margin:0;width:min(240px,100%);border-radius:14px;overflow:hidden;border:2px solid var(--line);background:var(--bg)}
+.yn figcaption{padding:12px;font-weight:700;line-height:1.25}
+.yn-btns{display:flex;gap:12px;flex-wrap:wrap}
+.ynb{min-width:130px;min-height:60px;border-radius:12px;border:2px solid var(--line);background:var(--bg);font-size:20px!important;font-weight:800;padding:0 22px}
+.ynb.yes[aria-pressed=true]{background:var(--green);border-color:var(--green);color:#fff}
+.ynb.no[aria-pressed=true]{background:var(--red);border-color:var(--red);color:#fff}
 .review li{margin:6px 0}
 
 /* results */

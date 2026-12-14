@@ -26,12 +26,12 @@
 
 <script>
 {
-const {esc,api,av,safeUrl,metro,sectioned,isYN,mLabel,NO,fmtT,publishedHtml}=EL;
+const {esc,api,av,safeUrl,portrait,metro,sectioned,isYN,mLabel,NO,fmtT,publishedHtml}=EL;
 const $=s=>document.querySelector(s);
 const S={cfg:null,status:null,results:null,err:null,busy:false,v:{step:'code',codeInput:'',code:'',choices:{},msg:''}};
 
 function howText(p){
-  if(isYN(p))return `Only one candidate is standing. Vote Yes to elect ${p.candidates[0].name}, or No.`;
+  if(isYN(p))return `Only one candidate is standing. Vote Yes to elect ${p.candidates[0].name}, or No to reject.`;
   if(p.method==='ranked')return 'Tap candidates in order of preference: your first tap is your 1st choice. Rank as many as you like.';
   if(p.method==='approval')return 'Choose every candidate you approve of.';
   return p.seats>1?`Choose up to ${p.seats}.`:'Choose one.';
@@ -61,10 +61,20 @@ function render(){
   if(v.step==='ballot'){
     el.innerHTML=metro(stops)+sectioned(c.positions,p=>{
       const ch=v.choices[p.id]||[],pics=p.candidates.some(cd=>safeUrl(cd.photo));
-      const opts=isYN(p)?[{...p.candidates[0],label:'Yes, '+p.candidates[0].name},{id:NO,name:'No',label:'No'}]:p.candidates;
+      const btnAttr=(id,on)=>`type="button" id="o-${esc(p.id)}-${esc(id)}" data-act="pick" data-p="${esc(p.id)}" data-c="${esc(id)}" aria-pressed="${on}"`;
+      let body;
+      if(isYN(p)){
+        const c0=p.candidates[0];
+        body=`<div class="yn"><figure>${portrait(c0.photo,c0.name)}<figcaption>${esc(c0.name)}</figcaption></figure>
+          <div class="yn-btns" role="group" aria-label="${esc(p.name)}: Yes or No">
+          <button class="ynb yes" ${btnAttr(c0.id,ch[0]===c0.id)}>Yes</button><button class="ynb no" ${btnAttr(NO,ch[0]===NO)}>No</button></div></div>`;
+      }else{
+        body=`<div class="opts ${pics?'cards':''}">${p.candidates.map(cd=>{const i=ch.indexOf(cd.id),on=i>=0,mk=`<span class="mk">${on?(p.method==='ranked'?i+1:'✓'):''}</span>`;
+          return pics?`<button class="opt cardopt" ${btnAttr(cd.id,on)}>${portrait(cd.photo,cd.name)}<span class="lbl">${mk}${esc(cd.name)}</span></button>`
+                     :`<button class="opt" ${btnAttr(cd.id,on)}>${mk}${esc(cd.name)}</button>`}).join('')}</div>`;
+      }
       return `<section class="pos"><h3>${esc(p.name)}</h3><p class="how">${esc(howText(p))}</p>
-      <div class="opts">${opts.map(cd=>{const i=ch.indexOf(cd.id),on=i>=0;
-        return `<button type="button" class="opt" id="o-${esc(p.id)}-${esc(cd.id)}" data-act="pick" data-p="${esc(p.id)}" data-c="${esc(cd.id)}" aria-pressed="${on}"><span class="mk">${on?(p.method==='ranked'&&!isYN(p)?i+1:'✓'):''}</span>${pics&&cd.id!==NO?av(cd.photo,cd.name):''}${esc(cd.label||cd.name)}</button>`}).join('')}</div>
+      ${body}
       ${ch.length?`<button type="button" class="linkbtn" data-act="clearpos" data-p="${esc(p.id)}">Clear ${esc(p.name)}</button>`:'<p class="muted" style="margin:10px 0 0;font-size:14px">Leaving this blank is allowed.</p>'}
       <p class="msg err" id="m-${esc(p.id)}"></p></section>`},s=>s)+
       `<div class="row-btns"><button class="btn primary" data-act="review">Review ballot</button></div>`;
